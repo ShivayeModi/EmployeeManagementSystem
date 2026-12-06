@@ -1,6 +1,18 @@
-/.vs
+# Build output
+[Bb]in/
+[Oo]bj/
+publish/
+*.user
 .vs/
-/.bin
-.bin/
-/.obj
-/.obj
+.vscode/
+.idea/
+
+# Local databases / secrets
+*.db
+*.db-shm
+*.db-wal
+appsettings.*.local.json
+.env
+
+# Test results
+TestResults/
