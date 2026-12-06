@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Employee Management System</title>
+    <link rel="icon" href="favicon.svg" type="image/svg+xml">
+    <link rel="stylesheet" href="css/app.css">
+    <script src="config.js"></script>
+    <script type="module" src="js/app.js"></script>
+</head>
+<body>
+    <!-- Sign-in screen -->
+    <main id="login-view" class="login" hidden>
+        <form id="login-form" class="login-card" novalidate>
+            <div class="brand brand--large">
+                <span class="brand-mark" aria-hidden="true">EM</span>
+                <span>Employee Management</span>
+            </div>
+            <h1>Sign in</h1>
+            <p class="muted">Use the account your administrator created for you.</p>
+            <div class="form-error" id="login-error" role="alert" hidden></div>
+            <label class="field">
+                <span>Email</span>
+                <input type="email" name="email" autocomplete="username" required autofocus>
+            </label>
+            <label class="field">
+                <span>Password</span>
+                <input type="password" name="password" autocomplete="current-password" required>
+            </label>
+            <button type="submit" class="btn btn-primary btn-block">Sign in</button>
+        </form>
+    </main>
+
+    <!-- Application shell -->
+    <div id="app-view" class="shell" hidden>
+        <aside class="sidebar">
+            <div class="brand">
+                <span class="brand-mark" aria-hidden="true">EM</span>
+                <span>Employee Management</span>
+            </div>
+            <nav aria-label="Main">
+                <a href="#/employees" data-route="employees">Employees</a>
+                <a href="#/departments" data-route="departments">Departments</a>
+                <a href="#/roles" data-route="roles">Roles</a>
+                <a href="#/users" data-route="users">Users</a>
+                <a href="#/audit" data-route="audit">Audit log</a>
+            </nav>
+            <div class="sidebar-footer">
+                <div class="user-chip">
+                    <span class="avatar" id="user-avatar" aria-hidden="true"></span>
+                    <span class="user-meta">
+                        <strong id="user-name"></strong>
+                        <small id="user-email"></small>
+                    </span>
+                </div>
+                <button type="button" class="btn btn-ghost btn-block" id="logout-button">Sign out</button>
+            </div>
+        </aside>
+        <main class="content" id="content" tabindex="-1"></main>
+    </div>
+
+    <dialog id="modal" class="modal" aria-labelledby="modal-title"></dialog>
+    <div class="toasts" id="toasts" aria-live="polite"></div>
+</body>
+</html>
