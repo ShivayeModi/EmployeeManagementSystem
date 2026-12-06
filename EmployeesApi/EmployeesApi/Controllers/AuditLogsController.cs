@@ -1,98 +1,56 @@
-﻿using EmployeesApi.Data;
+using EmployeesApi.Contracts;
+using EmployeesApi.Data;
 using EmployeesApi.Models;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
-using System.Collections.Generic;
-using System.Linq;
-using System.Threading.Tasks;
 
-[Route("api/[controller]")]
-[ApiController]
-[Authorize]
-public class AuditLogsController : ControllerBase
+namespace EmployeesApi.Controllers
 {
-    private readonly ApiDbContext _dbContext;
-
-    public AuditLogsController(ApiDbContext dbContext)
+    /// <summary>
+    /// Read-only: audit entries are written by ApiDbContext. The old POST/PUT/DELETE endpoints
+    /// let any caller forge or erase history, which defeats the point of an audit trail.
+    /// </summary>
+    [Route("api/[controller]")]
+    [ApiController]
+    [Authorize]
+    public class AuditLogsController : ControllerBase
     {
-        _dbContext = dbContext;
-    }
+        private readonly ApiDbContext _dbContext;
 
-    [HttpGet]
-    public async Task<ActionResult<IEnumerable<AuditLog>>> GetAuditLogs()
-    {
-        return await _dbContext.AuditLogs.ToListAsync();
-    }
+        public AuditLogsController(ApiDbContext dbContext) => _dbContext = dbContext;
 
-    [HttpGet("{id}")]
-    public async Task<ActionResult<AuditLog>> GetAuditLog(int id)
-    {
-        var auditLog = await _dbContext.AuditLogs.FindAsync(id);
-
-        if (auditLog == null)
+        [HttpGet]
+        public async Task<PagedResult<AuditLog>> GetAuditLogs(
+            [FromQuery] string entityName = null,
+            [FromQuery] int? entityId = null,
+            [FromQuery] int page = 1,
+            [FromQuery] int pageSize = 50)
         {
-            return NotFound();
-        }
+            page = Math.Max(1, page);
+            pageSize = Math.Clamp(pageSize, 1, 200);
 
-        return auditLog;
-    }
-
-    [HttpPost]
-    public async Task<ActionResult<AuditLog>> PostAuditLog(AuditLog auditLog)
-    {
-        _dbContext.AuditLogs.Add(auditLog);
-        await _dbContext.SaveChangesAsync();
-
-        return CreatedAtAction("GetAuditLog", new { id = auditLog.Id }, auditLog);
-    }
-
-    [HttpPut("{id}")]
-    public async Task<IActionResult> PutAuditLog(int id, AuditLog auditLog)
-    {
-        if (id != auditLog.Id)
-        {
-            return BadRequest();
-        }
-
-        _dbContext.Entry(auditLog).State = EntityState.Modified;
-
-        try
-        {
-            await _dbContext.SaveChangesAsync();
-        }
-        catch (DbUpdateConcurrencyException)
-        {
-            if (!AuditLogExists(id))
+            var query = _dbContext.AuditLogs.AsNoTracking();
+            if (!string.IsNullOrWhiteSpace(entityName))
             {
-                return NotFound();
+                query = query.Where(a => a.EntityName == entityName);
             }
-            else
+            if (entityId.HasValue)
             {
-                throw;
+                query = query.Where(a => a.EntityId == entityId);
             }
+
+            var total = await query.CountAsync();
+            var items = await query.OrderByDescending(a => a.Timestamp).ThenByDescending(a => a.Id)
+                .Skip((page - 1) * pageSize).Take(pageSize).ToListAsync();
+            return new PagedResult<AuditLog>(items, page, pageSize, total);
         }
 
-        return NoContent();
-    }
-
-    [HttpDelete("{id}")]
-    public async Task<IActionResult> DeleteAuditLog(int id)
-    {
-        var auditLog = await _dbContext.AuditLogs.FindAsync(id);
-        if (auditLog == null)
+        [HttpGet("{id:int}")]
+        public async Task<ActionResult<AuditLog>> GetAuditLog(int id)
         {
-            return NotFound();
+            var auditLog = await _dbContext.AuditLogs.FindAsync(id);
+            return auditLog == null ? NotFound() : auditLog;
         }
-
-        _dbContext.AuditLogs.Remove(auditLog);
-        await _dbContext.SaveChangesAsync();
-
-        return NoContent();
-    }
-
-    private bool AuditLogExists(int id)
-    {
-        return _dbContext.AuditLogs.Any(a => a.Id == id);
     }
 }

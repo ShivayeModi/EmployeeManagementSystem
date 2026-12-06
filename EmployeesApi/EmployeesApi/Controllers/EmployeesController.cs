@@ -1,90 +1,156 @@
-﻿using EmployeesApi.Data;
+using EmployeesApi.Contracts;
+using EmployeesApi.Data;
 using EmployeesApi.Models;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
-using System.Collections.Generic;
-using System.Linq;
-using System.Threading.Tasks;
 
-[Route("api/[controller]")]
-[ApiController]
-[Authorize]
-public class EmployeesController : ControllerBase
+namespace EmployeesApi.Controllers
 {
-    private readonly ApiDbContext _dbContext;
-
-    public EmployeesController(ApiDbContext dbContext)
+    [Route("api/[controller]")]
+    [ApiController]
+    [Authorize]
+    public class EmployeesController : ControllerBase
     {
-        _dbContext = dbContext;
-    }
+        private readonly ApiDbContext _dbContext;
 
-    [HttpGet]
-    public async Task<ActionResult<IEnumerable<Employee>>> GetEmployees()
-    {
-        return await _dbContext.Employees.ToListAsync();
-    }
+        public EmployeesController(ApiDbContext dbContext) => _dbContext = dbContext;
 
-    [HttpGet("{id}")]
-    public async Task<ActionResult<Employee>> GetEmployee(int id)
-    {
-        var employee = await _dbContext.Employees.FindAsync(id);
-        if (employee == null)
+        /// <summary>List employees, optionally filtered by a search term, department or role.</summary>
+        [HttpGet]
+        public async Task<IEnumerable<EmployeeResponse>> GetEmployees(
+            [FromQuery] string search = null,
+            [FromQuery] int? departmentId = null,
+            [FromQuery] int? roleId = null)
         {
-            return NotFound();
+            var query = _dbContext.Employees.AsNoTracking().Include(e => e.Department).Include(e => e.Role).AsQueryable();
+
+            if (!string.IsNullOrWhiteSpace(search))
+            {
+                var term = search.Trim();
+                query = query.Where(e =>
+                    e.FirstName.Contains(term) || e.LastName.Contains(term) ||
+                    (e.FirstName + " " + e.LastName).Contains(term) ||
+                    e.Email.Contains(term) || (e.Phone != null && e.Phone.Contains(term)));
+            }
+            if (departmentId.HasValue)
+            {
+                query = query.Where(e => e.DepartmentId == departmentId);
+            }
+            if (roleId.HasValue)
+            {
+                query = query.Where(e => e.RoleId == roleId);
+            }
+
+            var employees = await query.OrderBy(e => e.LastName).ThenBy(e => e.FirstName).ToListAsync();
+            return employees.Select(EmployeeResponse.From);
         }
-        return employee;
-    }
 
-    [HttpPost]
-    public async Task<ActionResult<Employee>> PostEmployee([FromForm] Employee employee)
-    {
-        _dbContext.Employees.Add(employee);
-        await _dbContext.SaveChangesAsync();
-        return CreatedAtAction("GetEmployee", new { id = employee.Id }, employee);
-    }
-
-    [HttpPut("{id}")]
-    public async Task<IActionResult> PutEmployee(int id, Employee employee)
-    {
-        if (id != employee.Id)
+        [HttpGet("{id:int}")]
+        public async Task<ActionResult<EmployeeResponse>> GetEmployee(int id)
         {
-            return BadRequest();
+            var employee = await LoadAsync(id, tracking: false);
+            return employee == null ? NotFound() : EmployeeResponse.From(employee);
         }
-        _dbContext.Entry(employee).State = EntityState.Modified;
-        try
+
+        [HttpPost]
+        public async Task<ActionResult<EmployeeResponse>> PostEmployee(EmployeeRequest request)
         {
+            var problem = await ValidateAsync(request, null);
+            if (problem != null)
+            {
+                return problem;
+            }
+
+            var employee = new Employee();
+            Apply(employee, request);
+            _dbContext.Employees.Add(employee);
             await _dbContext.SaveChangesAsync();
+
+            var created = await LoadAsync(employee.Id, tracking: false);
+            return CreatedAtAction(nameof(GetEmployee), new { id = employee.Id }, EmployeeResponse.From(created));
         }
-        catch (DbUpdateConcurrencyException)
+
+        [HttpPut("{id:int}")]
+        public async Task<ActionResult<EmployeeResponse>> PutEmployee(int id, EmployeeRequest request)
         {
-            if (!EmployeeExists(id))
+            var employee = await _dbContext.Employees.FindAsync(id);
+            if (employee == null)
             {
                 return NotFound();
             }
-            else
+
+            var problem = await ValidateAsync(request, id);
+            if (problem != null)
             {
-                throw;
+                return problem;
             }
-        }
-        return NoContent();
-    }
 
-    [HttpDelete("{id}")]
-    public async Task<IActionResult> DeleteEmployee(int id)
-    {
-        var employee = await _dbContext.Employees.FindAsync(id);
-        if (employee == null)
+            // Update the tracked entity field by field (rather than attaching the request body),
+            // so CreatedAt is preserved and the audit log records only the fields that changed.
+            Apply(employee, request);
+            await _dbContext.SaveChangesAsync();
+
+            return EmployeeResponse.From(await LoadAsync(id, tracking: false));
+        }
+
+        [HttpDelete("{id:int}")]
+        public async Task<IActionResult> DeleteEmployee(int id)
         {
-            return NotFound();
-        }
-        _dbContext.Employees.Remove(employee);
-        await _dbContext.SaveChangesAsync();
-        return NoContent();
-    }
+            var employee = await _dbContext.Employees.FindAsync(id);
+            if (employee == null)
+            {
+                return NotFound();
+            }
 
-    private bool EmployeeExists(int id)
-    {
-        return _dbContext.Employees.Any(e => e.Id == id);
+            _dbContext.Employees.Remove(employee);
+            await _dbContext.SaveChangesAsync();
+            return NoContent();
+        }
+
+        private Task<Employee> LoadAsync(int id, bool tracking)
+        {
+            var query = _dbContext.Employees.Include(e => e.Department).Include(e => e.Role).AsQueryable();
+            if (!tracking)
+            {
+                query = query.AsNoTracking();
+            }
+            return query.FirstOrDefaultAsync(e => e.Id == id);
+        }
+
+        private static void Apply(Employee employee, EmployeeRequest request)
+        {
+            employee.FirstName = request.FirstName.Trim();
+            employee.LastName = request.LastName.Trim();
+            employee.Email = request.Email.Trim().ToLowerInvariant();
+            employee.Phone = string.IsNullOrWhiteSpace(request.Phone) ? null : request.Phone.Trim();
+            employee.HireDate = request.HireDate!.Value;
+            employee.DepartmentId = request.DepartmentId!.Value;
+            employee.RoleId = request.RoleId!.Value;
+        }
+
+        private async Task<ActionResult> ValidateAsync(EmployeeRequest request, int? exceptId)
+        {
+            var errors = new Dictionary<string, string[]>();
+            if (!await _dbContext.Departments.AnyAsync(d => d.Id == request.DepartmentId))
+            {
+                errors[nameof(request.DepartmentId)] = new[] { "Department does not exist." };
+            }
+            if (!await _dbContext.Roles.AnyAsync(r => r.Id == request.RoleId))
+            {
+                errors[nameof(request.RoleId)] = new[] { "Role does not exist." };
+            }
+            if (errors.Count > 0)
+            {
+                return ValidationProblem(new ValidationProblemDetails(errors));
+            }
+
+            var email = request.Email.Trim().ToLowerInvariant();
+            if (await _dbContext.Employees.AnyAsync(e => e.Email == email && e.Id != exceptId))
+            {
+                return Problem(statusCode: StatusCodes.Status409Conflict, title: "An employee with this email already exists.");
+            }
+            return null;
+        }
     }
 }
