@@ -16,6 +16,11 @@ var config = builder.Configuration;
 // SqlServer (default, uses migrations) or Sqlite (single-file DB, schema created on first run).
 var dbProvider = config["Database:Provider"] ?? "SqlServer";
 var connectionString = config.GetConnectionString("DefaultConnection");
+if (string.IsNullOrWhiteSpace(connectionString))
+{
+    throw new InvalidOperationException(
+        "ConnectionStrings:DefaultConnection is not set. Provide it via appsettings or the ConnectionStrings__DefaultConnection environment variable.");
+}
 builder.Services.AddDbContext<ApiDbContext>(options =>
 {
     if (dbProvider.Equals("Sqlite", StringComparison.OrdinalIgnoreCase))
