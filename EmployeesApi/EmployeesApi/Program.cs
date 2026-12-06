@@ -13,8 +13,20 @@ var builder = WebApplication.CreateBuilder(args);
 var config = builder.Configuration;
 
 // ---- Database ----
+// SqlServer (default, uses migrations) or Sqlite (single-file DB, schema created on first run).
+var dbProvider = config["Database:Provider"] ?? "SqlServer";
+var connectionString = config.GetConnectionString("DefaultConnection");
 builder.Services.AddDbContext<ApiDbContext>(options =>
-    options.UseSqlServer(config.GetConnectionString("DefaultConnection")));
+{
+    if (dbProvider.Equals("Sqlite", StringComparison.OrdinalIgnoreCase))
+    {
+        options.UseSqlite(connectionString);
+    }
+    else
+    {
+        options.UseSqlServer(connectionString);
+    }
+});
 
 // ---- Auth ----
 var jwt = config.GetSection(JwtOptions.SectionName).Get<JwtOptions>() ?? new JwtOptions();
@@ -61,7 +73,11 @@ builder.Services.AddRateLimiter(options =>
     options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
     options.AddPolicy(RateLimitPolicies.Login, ctx => RateLimitPartition.GetFixedWindowLimiter(
         ctx.Connection.RemoteIpAddress?.ToString() ?? "unknown",
-        _ => new FixedWindowRateLimiterOptions { PermitLimit = 10, Window = TimeSpan.FromMinutes(1) }));
+        _ => new FixedWindowRateLimiterOptions
+        {
+            PermitLimit = config.GetValue("RateLimiting:LoginPermitsPerMinute", 10),
+            Window = TimeSpan.FromMinutes(1),
+        }));
 });
 
 // ---- CORS: the web frontend is served from a different origin ----

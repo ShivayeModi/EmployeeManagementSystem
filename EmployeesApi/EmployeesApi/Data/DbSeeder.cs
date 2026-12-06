@@ -19,12 +19,13 @@ namespace EmployeesApi.Data
 
             if (config.GetValue("Database:MigrateOnStartup", true))
             {
-                if (db.Database.IsRelational())
+                if (db.Database.IsSqlServer())
                 {
                     await db.Database.MigrateAsync();
                 }
                 else
                 {
+                    // The migrations are SQL Server specific; other providers get the schema created directly.
                     await db.Database.EnsureCreatedAsync();
                 }
             }

@@ -27,11 +27,14 @@ namespace EmployeesApi.Controllers
 
             if (!string.IsNullOrWhiteSpace(search))
             {
-                var term = search.Trim();
+                // LIKE is case-insensitive on both SQL Server (default collation) and SQLite.
+                var pattern = "%" + EscapeLike(search.Trim()) + "%";
                 query = query.Where(e =>
-                    e.FirstName.Contains(term) || e.LastName.Contains(term) ||
-                    (e.FirstName + " " + e.LastName).Contains(term) ||
-                    e.Email.Contains(term) || (e.Phone != null && e.Phone.Contains(term)));
+                    EF.Functions.Like(e.FirstName, pattern, "\\") ||
+                    EF.Functions.Like(e.LastName, pattern, "\\") ||
+                    EF.Functions.Like(e.FirstName + " " + e.LastName, pattern, "\\") ||
+                    EF.Functions.Like(e.Email, pattern, "\\") ||
+                    (e.Phone != null && EF.Functions.Like(e.Phone, pattern, "\\")));
             }
             if (departmentId.HasValue)
             {
@@ -107,6 +110,9 @@ namespace EmployeesApi.Controllers
             await _dbContext.SaveChangesAsync();
             return NoContent();
         }
+
+        private static string EscapeLike(string value) =>
+            value.Replace(@"\", @"\\").Replace("%", @"\%").Replace("_", @"\_").Replace("[", @"\[");
 
         private Task<Employee> LoadAsync(int id, bool tracking)
         {
