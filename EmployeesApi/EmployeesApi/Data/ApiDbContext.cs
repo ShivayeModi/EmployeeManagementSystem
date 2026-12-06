@@ -1,5 +1,4 @@
-﻿using EmployeesApi.Models;
-using EmployeesApi.Utility;
+using EmployeesApi.Models;
 using Microsoft.EntityFrameworkCore;
 using Newtonsoft.Json;
 using System;
@@ -33,26 +32,6 @@ namespace EmployeesApi.Data
         {
             AddAuditLogs();
             return base.SaveChangesAsync(cancellationToken);
-        }
-
-        protected override void OnModelCreating(ModelBuilder modelBuilder)
-        {
-            PasswordHash.CreatePasswordHash("Password", out var hash, out var salt);
-            // Seed test user data
-            modelBuilder.Entity<User>().HasData(
-                new User
-                {
-                    Id = 1,
-                    Name = "Test User",
-                    Email = "test@example.com",
-                    PasswordHash = hash,
-                    PasswordSalt = salt,
-                    CreatedAt = DateTime.UtcNow,
-                    UpdatedAt = DateTime.UtcNow
-                }
-            );
-
-            base.OnModelCreating(modelBuilder);
         }
 
         private void AddAuditLogs()

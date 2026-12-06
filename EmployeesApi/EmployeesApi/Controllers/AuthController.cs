@@ -1,80 +1,56 @@
-﻿// Controllers/AuthController.cs
+using EmployeesApi.Contracts;
+using EmployeesApi.Data;
+using EmployeesApi.Services;
+using EmployeesApi.Utility;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.Extensions.Configuration;
-using Microsoft.IdentityModel.Tokens;
-using System;
-using System.IdentityModel.Tokens.Jwt;
-using System.Security.Claims;
-using System.Text;
-using System.Threading.Tasks;
-using EmployeesApi.Data; // Replace with your DbContext namespace
-using EmployeesApi.Models; // Replace with your User model namespace
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
-using EmployeesApi.Utility;
 
-[Route("api/[controller]")]
-[ApiController]
-public class AuthController : ControllerBase
+namespace EmployeesApi.Controllers
 {
-    private readonly IConfiguration _configuration;
-    private readonly ApiDbContext _dbContext; // Add this field
-
-    public AuthController(IConfiguration configuration, ApiDbContext dbContext)
+    [Route("api/[controller]")]
+    [ApiController]
+    public class AuthController : ControllerBase
     {
-        _configuration = configuration;
-        _dbContext = dbContext;
-    }
+        private readonly ApiDbContext _dbContext;
+        private readonly JwtTokenService _tokens;
+        private readonly ICurrentUser _currentUser;
 
-    // POST: api/auth/login
-    [HttpPost("login")]
-    public async Task<IActionResult> Login([FromBody] LoginModel model)
-    {
-        var user = await AuthenticateUserAsync(model.Username, model.Password);
-
-        if (user != null)
+        public AuthController(ApiDbContext dbContext, JwtTokenService tokens, ICurrentUser currentUser)
         {
-            var token = GenerateJwtToken(user);
-            return Ok(new { token });
+            _dbContext = dbContext;
+            _tokens = tokens;
+            _currentUser = currentUser;
         }
 
-        return Unauthorized(); // Invalid credentials
-    }
-
-    private async Task<User> AuthenticateUserAsync(string username, string password)
-    {
-        // Example: Authenticate user against a database
-        var user = await _dbContext.Users.FirstOrDefaultAsync(u => u.Email == username);
-
-        if (user == null || ! PasswordHash.VerifyPasswordHash(password, user.PasswordHash, user.PasswordSalt))
+        /// <summary>Exchange email + password for a JWT bearer token.</summary>
+        [HttpPost("login")]
+        [AllowAnonymous]
+        [EnableRateLimiting(RateLimitPolicies.Login)]
+        [ProducesResponseType(typeof(LoginResponse), StatusCodes.Status200OK)]
+        [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+        public async Task<IActionResult> Login([FromBody] LoginRequest model)
         {
-            return null; // User not found or password incorrect
+            var email = model.Email.Trim().ToLowerInvariant();
+            var user = await _dbContext.Users.FirstOrDefaultAsync(u => u.Email == email);
+
+            if (user == null || !PasswordHash.VerifyPasswordHash(model.Password, user.PasswordHash, user.PasswordSalt))
+            {
+                return Problem(statusCode: StatusCodes.Status401Unauthorized, title: "Invalid email or password.");
+            }
+
+            var (token, expiresAt) = _tokens.CreateToken(user);
+            return Ok(new LoginResponse(token, expiresAt, UserResponse.From(user)));
         }
 
-        return user;
-    }
-
-
-    private string GenerateJwtToken(User user)
-    {
-        var claims = new[]
+        /// <summary>The user the current token belongs to.</summary>
+        [HttpGet("me")]
+        [Authorize]
+        public async Task<ActionResult<UserResponse>> Me()
         {
-            new Claim(JwtRegisteredClaimNames.Sub, user.Email),
-            new Claim(JwtRegisteredClaimNames.Jti, Guid.NewGuid().ToString())
-            // Add more claims as needed, e.g., user roles
-        };
-
-        var key = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(_configuration["Jwt:Key"]));
-        var creds = new SigningCredentials(key, SecurityAlgorithms.HmacSha256);
-
-        var token = new JwtSecurityToken(
-            issuer: _configuration["Jwt:Issuer"],
-            audience: _configuration["Jwt:Audience"],
-            claims: claims,
-            expires: DateTime.UtcNow.AddMinutes(30), // Token expiration time
-            signingCredentials: creds);
-
-        return new JwtSecurityTokenHandler().WriteToken(token);
+            var user = await _dbContext.Users.FindAsync(_currentUser.Id);
+            return user == null ? Unauthorized() : UserResponse.From(user);
+        }
     }
 }
-

@@ -1,102 +1,109 @@
-﻿using EmployeesApi.Data;
+using EmployeesApi.Contracts;
+using EmployeesApi.Data;
 using EmployeesApi.Models;
+using EmployeesApi.Services;
+using EmployeesApi.Utility;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.AspNetCore.Authorization;
-using System.Collections.Generic;
-using System.Linq;
-using System.Threading.Tasks;
 
-[Route("api/[controller]")]
-[ApiController]
-public class UsersController : ControllerBase
+namespace EmployeesApi.Controllers
 {
-    private readonly ApiDbContext _dbContext;
-
-    public UsersController(ApiDbContext dbContext)
+    /// <summary>
+    /// Application users (people who can sign in). Creating users requires an authenticated
+    /// user: open self-registration would give anyone full access to employee data.
+    /// </summary>
+    [Route("api/[controller]")]
+    [ApiController]
+    [Authorize]
+    public class UsersController : ControllerBase
     {
-        _dbContext = dbContext;
-    }
+        private readonly ApiDbContext _dbContext;
+        private readonly ICurrentUser _currentUser;
 
-    [HttpGet]
-    [Authorize] // Protects this endpoint
-    public async Task<ActionResult<IEnumerable<User>>> GetUsers()
-    {
-        return await _dbContext.Users.ToListAsync();
-    }
-
-    [HttpGet("{id}")]
-    [Authorize] // Protects this endpoint
-    public async Task<ActionResult<User>> GetUser(int id)
-    {
-        var user = await _dbContext.Users.FindAsync(id);
-
-        if (user == null)
+        public UsersController(ApiDbContext dbContext, ICurrentUser currentUser)
         {
-            return NotFound();
+            _dbContext = dbContext;
+            _currentUser = currentUser;
         }
 
-        return user;
-    }
-
-    [HttpPost]
-    [AllowAnonymous] // Allows unauthenticated access for registration
-    public async Task<ActionResult<User>> PostUser(User user)
-    {
-        _dbContext.Users.Add(user);
-        await _dbContext.SaveChangesAsync();
-
-        return CreatedAtAction("GetUser", new { id = user.Id }, user);
-    }
-
-    [HttpPut("{id}")]
-    [Authorize] // Protects this endpoint
-    public async Task<IActionResult> PutUser(int id, User user)
-    {
-        if (id != user.Id)
+        [HttpGet]
+        public async Task<IEnumerable<UserResponse>> GetUsers()
         {
-            return BadRequest();
+            var users = await _dbContext.Users.AsNoTracking().OrderBy(u => u.Name).ToListAsync();
+            return users.Select(UserResponse.From);
         }
 
-        _dbContext.Entry(user).State = EntityState.Modified;
-
-        try
+        [HttpGet("{id:int}")]
+        public async Task<ActionResult<UserResponse>> GetUser(int id)
         {
+            var user = await _dbContext.Users.FindAsync(id);
+            return user == null ? NotFound() : UserResponse.From(user);
+        }
+
+        [HttpPost]
+        public async Task<ActionResult<UserResponse>> PostUser(UserCreateRequest request)
+        {
+            var email = request.Email.Trim().ToLowerInvariant();
+            if (await _dbContext.Users.AnyAsync(u => u.Email == email))
+            {
+                return Problem(statusCode: StatusCodes.Status409Conflict, title: "A user with this email already exists.");
+            }
+
+            PasswordHash.CreatePasswordHash(request.Password, out var hash, out var salt);
+            var user = new User { Name = request.Name.Trim(), Email = email, PasswordHash = hash, PasswordSalt = salt };
+
+            _dbContext.Users.Add(user);
             await _dbContext.SaveChangesAsync();
+
+            return CreatedAtAction(nameof(GetUser), new { id = user.Id }, UserResponse.From(user));
         }
-        catch (DbUpdateConcurrencyException)
+
+        [HttpPut("{id:int}")]
+        public async Task<ActionResult<UserResponse>> PutUser(int id, UserUpdateRequest request)
         {
-            if (!UserExists(id))
+            var user = await _dbContext.Users.FindAsync(id);
+            if (user == null)
             {
                 return NotFound();
             }
-            else
+
+            var email = request.Email.Trim().ToLowerInvariant();
+            if (await _dbContext.Users.AnyAsync(u => u.Email == email && u.Id != id))
             {
-                throw;
+                return Problem(statusCode: StatusCodes.Status409Conflict, title: "A user with this email already exists.");
             }
+
+            user.Name = request.Name.Trim();
+            user.Email = email;
+            if (!string.IsNullOrEmpty(request.Password))
+            {
+                PasswordHash.CreatePasswordHash(request.Password, out var hash, out var salt);
+                user.PasswordHash = hash;
+                user.PasswordSalt = salt;
+            }
+
+            await _dbContext.SaveChangesAsync();
+            return UserResponse.From(user);
         }
 
-        return NoContent();
-    }
-
-    [HttpDelete("{id}")]
-    [Authorize] // Protects this endpoint
-    public async Task<IActionResult> DeleteUser(int id)
-    {
-        var user = await _dbContext.Users.FindAsync(id);
-        if (user == null)
+        [HttpDelete("{id:int}")]
+        public async Task<IActionResult> DeleteUser(int id)
         {
-            return NotFound();
+            if (id == _currentUser.Id)
+            {
+                return Problem(statusCode: StatusCodes.Status409Conflict, title: "You cannot delete your own account.");
+            }
+
+            var user = await _dbContext.Users.FindAsync(id);
+            if (user == null)
+            {
+                return NotFound();
+            }
+
+            _dbContext.Users.Remove(user);
+            await _dbContext.SaveChangesAsync();
+            return NoContent();
         }
-
-        _dbContext.Users.Remove(user);
-        await _dbContext.SaveChangesAsync();
-
-        return NoContent();
-    }
-
-    private bool UserExists(int id)
-    {
-        return _dbContext.Users.Any(u => u.Id == id);
     }
 }
